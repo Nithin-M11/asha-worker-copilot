@@ -110,3 +110,27 @@ def test_missing_measurements_do_not_crash(db):
     df = phc_db.load_visits()
     assert df.iloc[0]["bp_sys"] != df.iloc[0]["bp_sys"]   # NaN
     assert df.iloc[0]["risk_level"] == "Low"
+
+
+# ---------- sync page helpers ----------
+def test_last_sync_time_none_before_sync(db):
+    assert phc_db.last_sync_time() is None
+
+
+def test_last_sync_time_set_after_sync(db):
+    phc_db.sync_to_server()
+    assert phc_db.last_sync_time() is not None
+
+
+def test_pending_visits_list_shrinks_after_sync(db):
+    add_high_risk_visit()
+    pending = phc_db.load_pending_visits()
+    assert len(pending) == 3                       # 2 seeded pending + 1 new
+    assert "High" in pending["risk_level"].values
+    phc_db.sync_to_server()
+    assert phc_db.load_pending_visits().empty
+
+
+def test_local_counts(db):
+    counts = phc_db.local_counts()
+    assert counts["beneficiaries"] == 8 and counts["visits"] == 3

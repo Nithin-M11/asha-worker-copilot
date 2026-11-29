@@ -16,7 +16,8 @@ from database import (
     update_beneficiary
 )
 from engine import extract_visit, assess_risk, SYMPTOMS
-import dashboard
+import dashboard 
+import sync_page
 
 st.set_page_config(page_title="ASHA Worker Copilot", page_icon="🩺", layout="wide")
 init_db()
@@ -35,10 +36,15 @@ div[data-testid="stMetric"] {background:#f6f9fb;padding:12px;border-radius:12px;
 st.markdown('<div class="hero"><h1>🩺 ASHA Worker Copilot</h1><p>Voice-first visit records • Offline-first demo • Transparent risk flags</p></div>', unsafe_allow_html=True)
 st.caption("Prototype only • Uses synthetic demo records • Flags and refers; does not diagnose or prescribe.")
 
+import sync_page
 page = st.sidebar.radio("Navigate", ["Overview", "Record a visit", "Beneficiaries", "Daily to-do", "PHC dashboard", "Sync & export", "About & safety"])
 
+sync_page.sidebar_status()
+
 if page == "Overview":
-    data = get_dashboard_data()
+
+    if page == "Overview":
+        data = get_dashboard_data()
     a,b,c,d = st.columns(4)
     a.metric("Beneficiaries", data["beneficiaries"])
     b.metric("Visits recorded", data["visits"])
@@ -477,22 +483,12 @@ elif page == "PHC dashboard":
     dashboard.render()
 
 elif page == "Sync & export":
-    st.subheader("Offline-first sync demonstration")
-    st.write("Records are written to the local SQLite database first. The button below simulates uploading pending records by marking them as synced in this demo database. It does not connect to a real PHC server.")
-    pending = get_visits()
-    pending_count = int((pending["sync_status"]=="pending").sum()) if not pending.empty else 0
-    st.metric("Records waiting to sync", pending_count)
-    if st.button("Sync pending records", type="primary", disabled=(pending_count==0)):
-        count = sync_pending()
-        st.success(f"Demo sync complete: {count} record(s) marked as synced.")
-        st.rerun()
-    df = get_visits()
-    if not df.empty:
-        st.download_button("Export all visits as CSV",df.to_csv(index=False),"asha_visits_export.csv","text/csv")
+    sync_page.render()
 
 else:
     st.subheader("Prototype scope and safety")
     st.markdown("""
+
 - **Voice-first:** browser audio capture; optional local Whisper transcription.
 - **Extraction:** keyword matching and regular expressions for symptoms, BP, weight and pregnancy month.
 - **Local storage:** SQLite database, saved on this device.

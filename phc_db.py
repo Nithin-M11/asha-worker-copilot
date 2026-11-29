@@ -129,6 +129,29 @@ def sync_to_server():
         srv.close()
 
 
+def local_counts():
+    with conn() as c:
+        return {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                for t in ("beneficiaries", "visits", "followups")}
+
+
+def last_sync_time():
+    """Most recent successful sync time (text) or None if never synced."""
+    with conn() as c:
+        return c.execute("SELECT MAX(synced_at) FROM visits").fetchone()[0]
+
+
+def load_pending_visits():
+    """Visits saved on the device that the PHC server has not received yet."""
+    ensure_risk_levels()
+    with conn() as c:
+        return pd.read_sql_query("""
+            SELECT v.id, v.visit_date, b.name, b.village, v.risk_level, v.risk_flags
+            FROM visits v LEFT JOIN beneficiaries b ON b.id = v.beneficiary_id
+            WHERE v.sync_status='pending' ORDER BY v.id DESC
+        """, c)
+
+
 # ---------------------------------------------------------------- loaders
 def _explode_symptoms(raw):
     try:
