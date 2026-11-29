@@ -16,6 +16,7 @@ from database import (
     update_beneficiary
 )
 from engine import extract_visit, assess_risk, SYMPTOMS
+import dashboard
 
 st.set_page_config(page_title="ASHA Worker Copilot", page_icon="🩺", layout="wide")
 init_db()
@@ -473,21 +474,7 @@ elif page == "Daily to-do":
                 mark_followup_done(int(row["id"])); st.rerun()
 
 elif page == "PHC dashboard":
-    st.subheader("Supervisor / PHC view")
-    visits = get_visits()
-    if visits.empty: st.info("No visits yet.")
-    else:
-        flagged = visits[visits["risk_flags"].fillna("") != ""]
-        x,y = st.columns(2)
-        x.metric("Flagged visits", len(flagged))
-        y.metric("Total recorded visits", len(visits))
-        st.markdown("**Cases requiring review**")
-        if flagged.empty: st.success("No rule-triggered flags in recorded visits.")
-        else: st.dataframe(flagged[["visit_date","name","village","risk_flags","sync_status"]],use_container_width=True,hide_index=True)
-        st.markdown("**Visits by village**")
-        counts = visits.groupby("village").size().rename("visits")
-        st.bar_chart(counts)
-        st.download_button("Download dashboard CSV", visits.to_csv(index=False), "asha_visits.csv", "text/csv")
+    dashboard.render()
 
 elif page == "Sync & export":
     st.subheader("Offline-first sync demonstration")
