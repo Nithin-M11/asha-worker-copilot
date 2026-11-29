@@ -13,6 +13,7 @@ import time
 
 import streamlit as st
 
+import export_page
 import phc_db
 
 
@@ -88,10 +89,4 @@ def render():
             st.rerun()
 
     st.divider()
-    st.markdown("**Export**")
-    all_visits = phc_db.load_visits("local").drop(columns=["symptom_list"], errors="ignore")
-    if all_visits.empty:
-        st.caption("No visits to export yet.")
-    else:
-        st.download_button("Export all visits as CSV", all_visits.to_csv(index=False),
-                           "asha_visits_export.csv", "text/csv")
+    export_page.render()
