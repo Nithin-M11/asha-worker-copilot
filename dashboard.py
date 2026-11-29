@@ -9,6 +9,7 @@ import plotly.express as px
 import streamlit as st
 
 import phc_db
+import village_map
 
 RISK_ORDER = ["High", "Medium", "Low"]
 RISK_COLORS = {"High": "#d62728", "Medium": "#ff9f1c", "Low": "#2ca02c"}
@@ -27,6 +28,9 @@ def _latest_per_person(df):
 
 def render():
     phc_db.migrate()
+    # Member 1's card style is light-grey; force dark text so numbers stay readable in dark mode
+    st.markdown("<style>div[data-testid='stMetric'] * {color:#143b55 !important;}</style>",
+                unsafe_allow_html=True)
     st.subheader("PHC supervisor dashboard")
 
     pending = phc_db.pending_counts()
@@ -96,7 +100,7 @@ def render():
             "pregnancy_months": "Month", "symptoms": "Symptoms",
             "risk_level": "Risk", "risk_flags": "Why flagged"})
         table["Last visit"] = table["Last visit"].dt.strftime("%Y-%m-%d")
-        st.dataframe(table, hide_index=True, use_container_width=True)
+        st.dataframe(table, hide_index=True, width="stretch")
 
     # ---------------- charts ----------------
     left, right = st.columns(2)
@@ -108,7 +112,7 @@ def render():
         fig = px.bar(counts, x="Risk", y="Beneficiaries", color="Risk",
                      color_discrete_map=RISK_COLORS, text="Beneficiaries")
         fig.update_layout(showlegend=False, margin=dict(t=10, b=10))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
     with right:
         st.markdown("**High-risk cases per village**")
@@ -121,7 +125,7 @@ def render():
             fig = px.bar(hv, x="High-risk cases", y="Village", orientation="h",
                          text="High-risk cases", color_discrete_sequence=[RISK_COLORS["High"]])
             fig.update_layout(margin=dict(t=10, b=10))
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
     left, right = st.columns(2)
 
@@ -134,7 +138,7 @@ def render():
         else:
             fig = px.line(weekly, x="Week", y="Visits", markers=True)
             fig.update_layout(margin=dict(t=10, b=10))
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
     with right:
         st.markdown("**Most common symptoms**")
@@ -146,4 +150,7 @@ def render():
         else:
             fig = px.pie(sym, names="Symptom", values="Reports", hole=0.45)
             fig.update_layout(margin=dict(t=10, b=10))
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
+
+    # ---------------- village map ----------------
+    village_map.render_map(latest)
