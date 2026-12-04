@@ -16,6 +16,8 @@ from database import (
     update_beneficiary
 )
 from engine import extract_visit, assess_risk, SYMPTOMS
+import dashboard 
+import sync_page
 
 st.set_page_config(page_title="ASHA Worker Copilot", page_icon="🩺", layout="wide")
 init_db()
@@ -34,10 +36,15 @@ div[data-testid="stMetric"] {background:#f6f9fb;padding:12px;border-radius:12px;
 st.markdown('<div class="hero"><h1>🩺 ASHA Worker Copilot</h1><p>Voice-first visit records • Offline-first demo • Transparent risk flags</p></div>', unsafe_allow_html=True)
 st.caption("Prototype only • Uses synthetic demo records • Flags and refers; does not diagnose or prescribe.")
 
+import sync_page
 page = st.sidebar.radio("Navigate", ["Overview", "Record a visit", "Beneficiaries", "Daily to-do", "PHC dashboard", "Sync & export", "About & safety"])
 
+sync_page.sidebar_status()
+
 if page == "Overview":
-    data = get_dashboard_data()
+
+    if page == "Overview":
+        data = get_dashboard_data()
     a,b,c,d = st.columns(4)
     a.metric("Beneficiaries", data["beneficiaries"])
     b.metric("Visits recorded", data["visits"])
@@ -49,57 +56,159 @@ if page == "Overview":
     else: st.dataframe(recent, use_container_width=True, hide_index=True)
     st.info("Start with **Record a visit**. Use the sample voice-note text to test extraction, then review every field before saving.")
 
+
 elif page == "Record a visit":
     st.subheader("Capture a home-visit note")
+
     people = get_beneficiaries()
-    options = {f'{r["name"]} · {r["village"]} · {r["id"]}': r["id"] for _,r in people.iterrows()}
+
+    if people.empty:
+        st.warning("No beneficiaries registered. Please register a beneficiary first.")
+        st.stop()
+
+    options = {
+        f'{r["name"]} · {r["village"]} · {r["id"]}': r["id"]
+        for _, r in people.iterrows()
+    }
+
     selected = st.selectbox("Beneficiary", list(options.keys()))
+
     st.markdown("**1. Add a voice note**")
+
     audio = st.audio_input("Record after the visit (optional)")
-    transcript = st.text_area("Transcript / visit note", placeholder="Example: Lakshmi is 7 months pregnant. She has headache and swelling in feet. BP 145 over 92. Weight 58 kg.", height=110)
+
+    if "pending_transcript" in st.session_state:
+        st.session_state["visit_transcript"] = st.session_state.pop("pending_transcript")
+
+    transcript = st.text_area(
+        "Transcript / visit note",
+        placeholder="Example: Lakshmi is 7 months pregnant. She has headache and swelling in feet. BP 145 over 92. Weight 58 kg.",
+        height=110,
+        key="visit_transcript"
+    )
+
     if audio:
-        st.caption("Audio captured in this browser. To transcribe locally, install the optional Whisper package and FFmpeg; otherwise type or paste the transcript above.")
+        st.caption("Audio captured in this browser.")
+
         if st.button("Transcribe audio with local Whisper"):
             try:
                 audio_path = Path("data") / "latest_visit_audio.wav"
                 audio_path.write_bytes(audio.getvalue())
+
                 import whisper
                 model = whisper.load_model("base")
-                result = model.transcribe(str(audio_path))
-                transcript = result.get("text","")
-                st.session_state["transcript_from_audio"] = transcript
-                st.success("Transcription complete. Review the transcript below and extract again.")
+                result = model.transcribe(str(audio_path), fp16=False)
+
+                st.session_state["pending_transcript"] = result.get("text", "").strip()
+
+                st.success("Transcription complete.")
+                st.rerun()
+
             except Exception as e:
                 st.error(f"Whisper could not run: {e}. Install openai-whisper and FFmpeg, or enter the transcript manually.")
-    transcript = st.session_state.get("transcript_from_audio", transcript)
+
     if st.button("Extract fields from note", type="primary"):
         st.session_state["extracted"] = extract_visit(transcript)
         st.session_state["raw_note"] = transcript
+
     extracted = st.session_state.get("extracted", {})
+
     if extracted:
         st.markdown("**2. Review and correct extracted fields**")
         st.caption("Automatic extraction is only a draft. Confirm every field before saving.")
+
         with st.form("confirm_visit"):
-            name = st.text_input("Name", value=people.loc[people.id==options[selected],"name"].iloc[0])
-            pregnancy_months = st.number_input("Pregnancy month (0 if not applicable)",0,10,int(extracted.get("pregnancy_months") or 0))
-            bp_sys = st.number_input("Systolic BP (mmHg; 0 if not recorded)",0,250,int(extracted.get("bp_sys") or 0))
-            bp_dia = st.number_input("Diastolic BP (mmHg; 0 if not recorded)",0,160,int(extracted.get("bp_dia") or 0))
-            weight = st.number_input("Weight (kg; 0 if not recorded)",0.0,200.0,float(extracted.get("weight") or 0.0),step=0.5)
-            symptoms = st.multiselect("Symptoms (tap to select if speech extraction missed them)", SYMPTOMS, default=extracted.get("symptoms",[]))
-            days_since = st.number_input("Days since last ANC check-up",0,365,int(extracted.get("days_since_last_anc") or 0))
-            notes = st.text_area("Visit notes", value=st.session_state.get("raw_note",""))
+            name = st.text_input(
+                "Name",
+                value=people.loc[
+                    people.id == options[selected], "name"
+                ].iloc[0]
+            )
+
+            pregnancy_months = st.number_input(
+                "Pregnancy month (0 if not applicable)",
+                0, 10, int(extracted.get("pregnancy_months") or 0)
+            )
+
+            bp_sys = st.number_input(
+                "Systolic BP (mmHg; 0 if not recorded)",
+                0, 250, int(extracted.get("bp_sys") or 0)
+            )
+
+            bp_dia = st.number_input(
+                "Diastolic BP (mmHg; 0 if not recorded)",
+                0, 160, int(extracted.get("bp_dia") or 0)
+            )
+
+            weight = st.number_input(
+                "Weight (kg; 0 if not recorded)",
+                0.0, 200.0,
+                float(extracted.get("weight") or 0.0),
+                step=0.5
+            )
+
+            symptoms = st.multiselect(
+                "Symptoms (tap to select if speech extraction missed them)",
+                SYMPTOMS,
+                default=extracted.get("symptoms", [])
+            )
+
+            days_since = st.number_input(
+                "Days since last ANC check-up",
+                0, 365,
+                int(extracted.get("days_since_last_anc") or 0)
+            )
+
+            notes = st.text_area(
+                "Visit notes",
+                value=st.session_state.get("raw_note", "")
+            )
+
             visit_date = st.date_input("Visit date", date.today())
-            submitted = st.form_submit_button("Confirm & save visit", type="primary")
+
+            submitted = st.form_submit_button(
+                "Confirm & save visit",
+                type="primary"
+            )
+
             if submitted:
                 person_id = options[selected]
-                flags = assess_risk({"bp_sys":bp_sys,"bp_dia":bp_dia,"symptoms":symptoms,"days_since_last_anc":days_since,"pregnancy_months":pregnancy_months})
-                save_visit(person_id, visit_date.isoformat(), pregnancy_months, bp_sys, bp_dia, weight, symptoms, notes, flags)
-                st.session_state.pop("extracted",None); st.session_state.pop("transcript_from_audio",None)
+
+                flags = assess_risk({
+                    "bp_sys": bp_sys,
+                    "bp_dia": bp_dia,
+                    "symptoms": symptoms,
+                    "days_since_last_anc": days_since,
+                    "pregnancy_months": pregnancy_months
+                })
+
+                save_visit(
+                    person_id,
+                    visit_date.isoformat(),
+                    pregnancy_months,
+                    bp_sys,
+                    bp_dia,
+                    weight,
+                    symptoms,
+                    notes,
+                    flags
+                )
+
+                st.session_state.pop("extracted", None)
+                st.session_state.pop("raw_note", None)
+                st.session_state.pop("visit_transcript", None)
+                st.session_state.pop("pending_transcript", None)
+
                 st.success("Visit saved locally. Review any flags with the appropriate health professional.")
+
                 if flags:
-                    for f in flags: st.warning(f)
-                else: st.info("No prototype rule was triggered. This does not mean the person is medically clear.")
+                    for f in flags:
+                        st.warning(f)
+                else:
+                    st.info("No prototype rule was triggered. This does not mean the person is medically clear.")
+
                 st.rerun()
+
 
 elif page == "Beneficiaries":
     df = get_beneficiaries()
@@ -371,39 +480,15 @@ elif page == "Daily to-do":
                 mark_followup_done(int(row["id"])); st.rerun()
 
 elif page == "PHC dashboard":
-    st.subheader("Supervisor / PHC view")
-    visits = get_visits()
-    if visits.empty: st.info("No visits yet.")
-    else:
-        flagged = visits[visits["risk_flags"].fillna("") != ""]
-        x,y = st.columns(2)
-        x.metric("Flagged visits", len(flagged))
-        y.metric("Total recorded visits", len(visits))
-        st.markdown("**Cases requiring review**")
-        if flagged.empty: st.success("No rule-triggered flags in recorded visits.")
-        else: st.dataframe(flagged[["visit_date","name","village","risk_flags","sync_status"]],use_container_width=True,hide_index=True)
-        st.markdown("**Visits by village**")
-        counts = visits.groupby("village").size().rename("visits")
-        st.bar_chart(counts)
-        st.download_button("Download dashboard CSV", visits.to_csv(index=False), "asha_visits.csv", "text/csv")
+    dashboard.render()
 
 elif page == "Sync & export":
-    st.subheader("Offline-first sync demonstration")
-    st.write("Records are written to the local SQLite database first. The button below simulates uploading pending records by marking them as synced in this demo database. It does not connect to a real PHC server.")
-    pending = get_visits()
-    pending_count = int((pending["sync_status"]=="pending").sum()) if not pending.empty else 0
-    st.metric("Records waiting to sync", pending_count)
-    if st.button("Sync pending records", type="primary", disabled=(pending_count==0)):
-        count = sync_pending()
-        st.success(f"Demo sync complete: {count} record(s) marked as synced.")
-        st.rerun()
-    df = get_visits()
-    if not df.empty:
-        st.download_button("Export all visits as CSV",df.to_csv(index=False),"asha_visits_export.csv","text/csv")
+    sync_page.render()
 
 else:
     st.subheader("Prototype scope and safety")
     st.markdown("""
+
 - **Voice-first:** browser audio capture; optional local Whisper transcription.
 - **Extraction:** keyword matching and regular expressions for symptoms, BP, weight and pregnancy month.
 - **Local storage:** SQLite database, saved on this device.
