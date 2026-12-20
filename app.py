@@ -16,12 +16,54 @@ from database import (
     update_beneficiary
 )
 from engine import extract_visit, assess_risk, SYMPTOMS
+from auth import authenticate
 import dashboard 
 import sync_page
 
 st.set_page_config(page_title="ASHA Worker Copilot", page_icon="🩺", layout="wide")
 init_db()
 seed_demo_data()
+
+# ---------------- LOGIN SYSTEM ----------------
+
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+
+if not st.session_state.logged_in:
+
+    st.title("🩺 ASHA Worker Copilot")
+    st.subheader("Login to your account")
+    st.write("Please enter your username and password.")
+
+    with st.form("login_form"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+
+        login_button = st.form_submit_button(
+            "Login",
+            type="primary"
+        )
+
+        if login_button:
+            users = st.secrets["users"]
+
+            role = authenticate(username.strip(), password, users)
+
+            if role:
+                st.session_state.logged_in = True
+                st.session_state.username = username.strip()
+                st.session_state.role = role
+
+                st.success("Login successful!")
+                st.rerun()
+
+            else:
+                st.error("Invalid username or password.")
+
+    st.stop()
+
+# -----------------------------------------------
+
 
 st.markdown("""
 <style>
@@ -37,7 +79,46 @@ st.markdown('<div class="hero"><h1>🩺 ASHA Worker Copilot</h1><p>Voice-first v
 st.caption("Prototype only • Uses synthetic demo records • Flags and refers; does not diagnose or prescribe.")
 
 import sync_page
-page = st.sidebar.radio("Navigate", ["Overview", "Record a visit", "Beneficiaries", "Daily to-do", "PHC dashboard", "Sync & export", "About & safety"])
+# ---------------- ROLE-BASED NAVIGATION ----------------
+
+role = st.session_state.get("role")
+
+if role == "ASHA Worker":
+    pages = [
+        "Overview",
+        "Record a visit",
+        "Beneficiaries",
+        "Daily to-do",
+        "Sync & export",
+        "About & safety"
+    ]
+
+elif role == "PHC Supervisor":
+    pages = [
+        "Overview",
+        "Beneficiaries",
+        "Daily to-do",
+        "PHC dashboard",
+        "Sync & export",
+        "About & safety"
+    ]
+
+else:
+    st.error("Invalid user role. Please log in again.")
+    st.stop()
+
+page = st.sidebar.radio("Navigate", pages)
+st.sidebar.write("---")
+st.sidebar.write(f"Logged in as: {st.session_state.username}")
+st.sidebar.write(f"Role: {role}")
+
+if st.sidebar.button("Logout", type="primary"):
+    st.session_state.logged_in = False
+    st.session_state.pop("username", None)
+    st.session_state.pop("role", None)
+    st.rerun()
+
+# --------------------------------------------------------
 
 sync_page.sidebar_status()
 
@@ -212,114 +293,116 @@ elif page == "Record a visit":
 
 elif page == "Beneficiaries":
     df = get_beneficiaries()
-    
-    st.subheader("Register a New Beneficiary")
+    is_asha = role == "ASHA Worker"
+    if is_asha:
+        st.subheader("Register a New Beneficiary")
 
-    with st.form("beneficiary_form"):
+        with st.form("beneficiary_form"):
 
-        person_id = st.text_input("Beneficiary ID")
-        name = st.text_input("Full Name")
-        village = st.text_input("Village")
+            person_id = st.text_input("Beneficiary ID")
+            name = st.text_input("Full Name")
+            village = st.text_input("Village")
 
-        age = st.number_input(
-            "Age",
-            min_value=1,
-            max_value=120,
-            value=25
-        )
+            age = st.number_input(
+                "Age",
+                min_value=1,
+                max_value=120,
+                value=25
+            )
 
-        category = st.selectbox(
-            "Category",
-            ["Pregnant", "Mother", "Child"]
-        )
+            category = st.selectbox(
+                "Category",
+                ["Pregnant", "Mother", "Child"]
+            )
 
-        due_date = st.date_input("Expected Due Date")
+            due_date = st.date_input("Expected Due Date")
 
-        submitted = st.form_submit_button("Register Beneficiary")
+            submitted = st.form_submit_button("Register Beneficiary")
 
-        if submitted:
+            if submitted:
 
-            person_id = person_id.strip()
-            name = name.strip()
-            village = village.strip()
+                person_id = person_id.strip()
+                name = name.strip()
+                village = village.strip()
 
-            if not person_id or not name or not village:
-                st.error("Please fill in all required fields.")
+                if not person_id or not name or not village:
+                    st.error("Please fill in all required fields.")
 
-            elif not df.empty and df["id"].astype(str).str.casefold().eq(person_id.casefold()).any():
-                st.error("This Beneficiary ID already exists. Please use a different ID.")
+                elif not df.empty and df["id"].astype(str).str.casefold().eq(person_id.casefold()).any():
+                    st.error("This Beneficiary ID already exists. Please use a different ID.")
 
-            else:
-                try:
-                    add_beneficiary(
-                        person_id,
-                        name,
-                        village,
-                        int(age),
-                        category,
-                        due_date.isoformat() if category == "Pregnant" else ""
-                    )
+                else:
+                    try:
+                        add_beneficiary(
+                            person_id,
+                            name,
+                            village,
+                            int(age),
+                            category,
+                            due_date.isoformat() if category == "Pregnant" else ""
+                        )
 
-                    st.success("Beneficiary registered successfully!")
-                    st.rerun()
+                        st.success("Beneficiary registered successfully!")
+                        st.rerun()
 
-                except Exception as e:
-                    st.error(f"Unable to register beneficiary: {e}")
+                    except Exception as e:
+                        st.error(f"Unable to register beneficiary: {e}")
 
     
     st.subheader("Edit Beneficiary Details")
+    if is_asha:
 
-    if not df.empty:
-        selected_id = st.selectbox(
-            "Select Beneficiary ID to edit",
-            df["id"].tolist(),
-            key="edit_beneficiary_id"
-        )
-
-        selected = df[df["id"] == selected_id].iloc[0]
-
-        with st.form("edit_beneficiary_form"):
-            edit_name = st.text_input("Full Name", value=selected["name"])
-            edit_village = st.text_input("Village", value=selected["village"])
-            edit_age = st.number_input(
-                "Age", min_value=1, max_value=120,
-                value=int(selected["age"])
+        if not df.empty:
+            selected_id = st.selectbox(
+                "Select Beneficiary ID to edit",
+                df["id"].tolist(),
+                key="edit_beneficiary_id"
             )
 
-            categories = ["Pregnant", "Mother", "Child"]
-            edit_category = st.selectbox(
-                "Category",
-                categories,
-                index=categories.index(selected["category"])
-            )
+            selected = df[df["id"] == selected_id].iloc[0]
 
-            existing_date = selected["due_date"]
-            default_date = (
-                date.fromisoformat(existing_date)
-                if existing_date else date.today()
-            )
+            with st.form("edit_beneficiary_form"):
+                edit_name = st.text_input("Full Name", value=selected["name"])
+                edit_village = st.text_input("Village", value=selected["village"])
+                edit_age = st.number_input(
+                    "Age", min_value=1, max_value=120,
+                    value=int(selected["age"])
+                )
 
-            edit_due_date = st.date_input(
-                "Expected Due Date",
-                value=default_date
-            )
+                categories = ["Pregnant", "Mother", "Child"]
+                edit_category = st.selectbox(
+                    "Category",
+                    categories,
+                    index=categories.index(selected["category"])
+                )
 
-            update_button = st.form_submit_button("Update Beneficiary")
+                existing_date = selected["due_date"]
+                default_date = (
+                    date.fromisoformat(existing_date)
+                    if existing_date else date.today()
+                )
 
-            if update_button:
-                if not edit_name.strip() or not edit_village.strip():
-                    st.error("Name and village are required.")
-                else:
-                    update_beneficiary(
-                        selected_id,
-                        edit_name.strip(),
-                        edit_village.strip(),
-                        int(edit_age),
-                        edit_category,
-                        edit_due_date.isoformat() if edit_category == "Pregnant" else ""
-                    )
-                    st.success("Beneficiary updated successfully!")
-                    st.rerun()
+                edit_due_date = st.date_input(
+                    "Expected Due Date",
+                    value=default_date
+                )
+
+                update_button = st.form_submit_button("Update Beneficiary")
+
+                if update_button:
+                    if not edit_name.strip() or not edit_village.strip():
+                        st.error("Name and village are required.")
+                    else:
+                        update_beneficiary(
+                            selected_id,
+                            edit_name.strip(),
+                            edit_village.strip(),
+                            int(edit_age),
+                            edit_category,
+                            edit_due_date.isoformat() if edit_category == "Pregnant" else ""
+                        )
+                        st.success("Beneficiary updated successfully!")
+                        st.rerun()
 
     st.subheader("Individual Beneficiary Details")
 
